@@ -7,7 +7,7 @@ from io import BytesIO
 import psycopg2
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QPushButton, QVBoxLayout, QWidget,
-    QFileDialog, QMessageBox, QLabel
+    QFileDialog, QMessageBox, QLabel, QHBoxLayout
 )
 from PyQt5.QtCore import QThread, pyqtSignal, Qt, QTimer, QBuffer, QByteArray
 import pyqtgraph as pg
@@ -130,6 +130,9 @@ class MainWindow(QMainWindow):
         self.layout.addWidget(self.top_plot)
         self.layout.addWidget(self.bottom_plot)
 
+        self.btn_clear_table = QPushButton("Очистить таблицу базы данных")
+        self.layout.insertWidget(0, self.btn_clear_table)  # вставляем в верхнюю часть макета
+
         # Кнопки управления
         self.pushButton_naladki = QPushButton("Режим наладки")
         self.layout.addWidget(self.pushButton_naladki)
@@ -173,6 +176,10 @@ class MainWindow(QMainWindow):
         self.btn_clear_bottom.clicked.connect(self.clear_bottom_graph)
         self.btn_clear_both.clicked.connect(self.clear_both_graph)
 
+
+        self.btn_clear_table.clicked.connect(self.clear_data_points2_table)
+
+
         # Поток вставки данных
         self.insert_thread = None
 
@@ -205,6 +212,25 @@ class MainWindow(QMainWindow):
     #             line.setPen(None)  # скрыть линию (или установить прозрачной)
     #             self.btn_toggle_line.setText("Показать линию")
 
+    def clear_data_points2_table(self):
+        import psycopg2  # убедитесь, что импорт есть
+        try:
+            conn = psycopg2.connect(
+                user='postgres',
+                password='postgres',
+                host='localhost',
+                port='5432',
+                database='mydb'
+            )
+            cursor = conn.cursor()
+            cursor.execute('TRUNCATE TABLE ONLY data_points2 RESTART IDENTITY')
+            conn.commit()
+            cursor.close()
+            conn.close()
+            print("Таблица data_points2 очищена.")
+        except Exception as e:
+            print(f"Ошибка при очистке таблицы: {e}")
+
 
     def plot_data(self, times, values, graph):
         """
@@ -222,6 +248,33 @@ class MainWindow(QMainWindow):
                 graph.plot(x, y, pen='b')
                 # Настроить оси, если нужно
                 # Например, для отображения времени
+        except Exception as e:
+            print(f"Ошибка при отображении данных: {e}")
+
+    def plot_bottom_data(self, times, values, values2, graph):
+        """
+        Отображает данные на указанном графике.
+        times: список времени (timestamp)
+        values: список значений
+        graph: объект графика (pyqtgraph PlotItem)
+        """
+        try:
+            graph.clear()
+
+            # Проверка типа и содержимого
+            if not isinstance(times, (list, np.ndarray)):
+                print(f"Ошибка: 'times' должно быть списком или ndarray, получено {type(times)}")
+                return
+            if len(times) == 0:
+                print("Массив 'times' пуст.")
+                return
+
+            if len(values) > 0 and len(values2) > 0:
+                x = np.array(times)
+                y = np.array(values)
+                y2 = np.array(values2)
+                graph.plot(x, y, pen='b')
+                graph.plot(x, y2, pen='r')
         except Exception as e:
             print(f"Ошибка при отображении данных: {e}")
 
@@ -440,7 +493,7 @@ class MainWindow(QMainWindow):
             parsed_values2 = []
 
             # Парсинг данных из Excel
-            for row in sheet.iter_rows(min_row=2, values_only=True):
+            for row in sheet.iter_rows(min_row=3, values_only=True):
                 time_cell, value_cell, value2_cell = row
 
                 # Обработка времени
@@ -479,11 +532,11 @@ class MainWindow(QMainWindow):
             cursor = conn.cursor()
 
             # Очистка таблицы
-            cursor.execute("DELETE FROM data_points1")
+            cursor.execute("DELETE FROM data_points2")
             conn.commit()
 
             # Вставка новых данных
-            data_to_insert = [(dt, v) for dt, v in zip(parsed_times, parsed_values, parsed_values2)]  # сохраняем как datetime
+            data_to_insert = [(dt, v, c) for dt, v, c in zip(parsed_times, parsed_values, parsed_values2)]  # сохраняем как datetime
             insert_query = "INSERT INTO data_points2 (time, value, value2) VALUES (%s, %s, %s)"
             cursor.executemany(insert_query, data_to_insert)
             conn.commit()
@@ -508,7 +561,7 @@ class MainWindow(QMainWindow):
                     continue
 
             values = [row[1] for row in rows]
-
+            values2 = [row[2] for row in rows]
             cursor.close()
             conn.close()
 
@@ -518,7 +571,7 @@ class MainWindow(QMainWindow):
 
             # Передача данных в графики
             self.plot_data(times, values, self.top_plot)
-            self.plot_data(times, values, self.bottom_plot)
+            self.plot_bottom_data(times, values, value2, self.bottom_plot)
 
             QMessageBox.information(self, "Импорт завершен", "Данные успешно импортированы из Excel.")
 
